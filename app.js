@@ -9,14 +9,14 @@
     if (Number.isFinite(saved[key])) $(key).value = saved[key];
   }
   let voices = [], preferred = typeof saved.voice === 'string' ? saved.voice : null;
-  $('source').value = saved.source === 'browser' ? 'browser' : 'auto';
+  $('source').value = ['browser', 'gemini'].includes(saved.source) ? saved.source : 'auto';
   $('pc-url').value = saved.pcUrl || (/^(localhost|127\.0\.0\.1|192\.168\.|10\.)/.test(location.hostname) ? location.origin : '');
   try { $('pc-key').value = sessionStorage.getItem('reciter-pc-key') || ''; } catch {}
   if (!EdgeSpeech.validAccessKey($('pc-key').value)) $('pc-key').value = '';
   let edgeVoice = saved.edgeVoice || 'en-GB-SoniaNeural';
   let libraryLoading = true, learningUI = null;
   function edgeConfig() { return { warmup: true, source: $('source').value, url: $('pc-url').value.trim().replace(/\/$/, ''), key: $('pc-key').value.trim(), edgeVoice }; }
-  const engine = new EdgeSpeech(synth, edgeConfig, message => { $('connection').textContent = message; }, $('edge-audio'));
+  const engine = new EdgeSpeech(synth, edgeConfig, message => { $('connection').textContent = 'Selected: ' + $('source').selectedOptions[0].textContent + ' · ' + message; }, $('edge-audio'));
   const voiceId = v => `${v.voiceURI}|${v.name}|${v.lang}`;
   function settings() {
     return { voice: voices.find(v => voiceId(v) === $('voice').value) || null,
@@ -82,16 +82,16 @@
   function connect() {
     save();
     if ($('source').value === 'browser') {
-      $('connection').textContent = 'Phone voice selected. Choose Automatic to connect to Edge.';
+      $('connection').textContent = 'Device voice selected. Choose Edge TTS or Gemini TTS to connect.';
       return;
     }
     engine.connect();
   }
   $('connect').addEventListener('click', connect);
   for (const id of ['pc-url', 'pc-key']) $(id).addEventListener('input', () => {
-    learningUI?.cancel(); player.stop(); engine.readyKey = null; engine.failed = true; save();
+    learningUI?.cancel(); player.stop(); engine.readyKey = null; engine.failed = true; engine.failureReason = ''; save();
   });
-  $('source').addEventListener('change', () => { learningUI?.cancel(); player.stop(); engine.failed = false; save(); $('connection').textContent = 'Source changed. Press Play to listen.'; });
+  $('source').addEventListener('change', () => { learningUI?.cancel(); player.stop(); engine.failed = false; engine.failureReason = ''; save(); $('connection').textContent = 'Selected: ' + $('source').selectedOptions[0].textContent + ' · Press Play or Connect.'; });
   $('edge-voice').addEventListener('change', () => { edgeVoice = $('edge-voice').value; save(); });
   $('voice').addEventListener('change', () => { preferred = $('voice').value; save(); $('voice-note').textContent = 'Your selected voice will be used for the next spoken segment.'; });
   for (const key of ['pitch', 'rate', 'gap']) $(key).addEventListener('input', () => { outputs(); save(); });
@@ -100,7 +100,7 @@
     if (['speaking', 'waiting'].includes(player.state)) return;
     if (player.state !== 'paused') {
       loadVoices();
-      if ($('source').value === 'auto') engine.unlock();
+      if ($('source').value !== 'browser') engine.unlock();
     }
     player.play();
   }
@@ -126,7 +126,7 @@
   window.addEventListener('pagehide', () => { learningUI?.cancel(); player.stop(); });
   loadVoices(); textChanged();
   mountLibrary({ initialText: $('material').value, onTextChanged: textChanged, onSwitch: () => { learningUI?.cancel(); player.stop(); },
-    onUnlock: () => { learningUI?.cancel(); player.stop(); if ($('source').value === 'auto') engine.unlock(); },
+    onUnlock: () => { learningUI?.cancel(); player.stop(); if ($('source').value !== 'browser') engine.unlock(); },
     onDocumentPlay: async id => {
       try { if (!learningUI || !await learningUI.playTopic(id)) play(); }
       catch (error) { if (document) $('package-status').textContent = error.message; }
@@ -134,9 +134,9 @@
     .then(async editor => {
       libraryLoading = false; render();
       if (editor && window.ReciterPackages) learningUI = await ReciterPackages.mount({ editor, player, play,
-        unlock: () => { if ($('source').value === 'auto') engine.unlock(); } });
+        unlock: () => { if ($('source').value !== 'browser') engine.unlock(); } });
     })
     .catch(error => { if (document) $('package-status').textContent = 'Packages could not start: ' + error.message; })
     .finally(() => { libraryLoading = false; render(); });
-  if ($('source').value === 'auto' && $('pc-url').value && $('pc-key').value) connect();
+  if ($('source').value !== 'browser' && $('pc-url').value && $('pc-key').value) connect();
 })();

@@ -566,3 +566,30 @@ test('empty replacement clears the editor and a selected trashed import opens Tr
   assert.equal(p.$('material').value, backup.documents[0].text);
   assert.equal(p.$('restore-document').hidden, false);
 });
+
+
+test('speech source preferences restore legacy values and Gemini; source switch cancels Gemini readiness', async t => {
+  for (const [source, label] of [['auto', 'Edge TTS'], ['browser', 'Device voice'], ['gemini', 'Gemini TTS']]) {
+    const p = await page(t, { beforeApp(w) {
+      w.localStorage.setItem('reciter-listening-v1', JSON.stringify({ text: 'Read this.', source }));
+    } });
+    assert.equal(p.$('source').value, source);
+    assert.equal(p.$('source').selectedOptions[0].textContent, label);
+  }
+  const requests = [];
+  const p = await page(t, { beforeApp(w) {
+    w.fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }));
+  } });
+  p.edit('pc-url', 'http://speech.test'); p.edit('pc-key', 'test');
+  p.$('source').value = 'gemini'; p.$('source').dispatchEvent(new p.w.Event('change'));
+  assert.equal(JSON.parse(p.w.localStorage.getItem('reciter-listening-v1')).source, 'gemini');
+  p.$('connect').click();
+  assert.match(requests[0].url, /gemini-ready$/);
+  p.$('source').value = 'browser'; p.$('source').dispatchEvent(new p.w.Event('change'));
+  assert.equal(requests[0].options.signal.aborted, true);
+  requests[0].resolve({ ok: true, json: async () => ({ status: 'ready' }) });
+  await new Promise(setImmediate);
+  assert.match(p.$('connection').textContent, /Selected: Device voice/);
+  p.$('play').click();
+  assert.match(p.$('connection').textContent, /Actual: Device voice/);
+});

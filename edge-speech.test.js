@@ -260,7 +260,7 @@ test('after Edge fails, each new passage retries the selected voice without losi
       }
       assert.ok(requests.length > calls, 'The next passage retries Edge');
     }
-    assert.equal(f.engine.mode, 'edge'); assert.equal(player.utterance.text, 'Recovered passage.');
+    assert.equal(f.engine.mode, 'remote'); assert.equal(player.utterance.text, 'Recovered passage.');
     assert.equal(requests.at(-1).voice, f.config.edgeVoice);
     assert.deepEqual(f.spoken.map(u => u.text), [...expected, ...expected]);
     f.audio.onended(); assert.equal(player.state, 'ended'); player.stop();
@@ -334,7 +334,7 @@ test('Daniel starts immediately while waking; Edge takes over at the next unread
   assert.equal(JSON.parse(f.requests[1].options.body).text, expected[1]);
   f.requests[1].resolve(okAudio()); await tick();
   f.spoken[0].onend(); await tick();
-  assert.equal(f.engine.mode, 'edge'); assert.equal(f.spoken.length, 1);
+  assert.equal(f.engine.mode, 'remote'); assert.equal(f.spoken.length, 1);
   while (f.player.state !== 'ended') {
     heard.push(f.player.utterance.text);
     f.requests.at(-1).resolve(okAudio()); await tick();
@@ -354,7 +354,7 @@ test('slow recovery audio never delays Daniel and cannot play an already spoken 
   obsolete.resolve(okAudio()); await tick();
   f.requests[2].resolve(okAudio()); await tick();
   f.spoken[1].onend(); await tick();
-  assert.equal(f.engine.mode, 'edge'); assert.equal(f.player.part, 2);
+  assert.equal(f.engine.mode, 'remote'); assert.equal(f.player.part, 2);
   f.player.stop();
 });
 
@@ -415,7 +415,7 @@ test('paused Daniel stays paused when Edge becomes ready', async () => {
   f.requests[1].resolve(okAudio()); await tick();
   assert.equal(f.player.state, 'paused'); assert.equal(f.audio.paused, true);
   f.player.play(); assert.equal(f.engine.mode, 'browser');
-  f.spoken[0].onend(); await tick(); assert.equal(f.engine.mode, 'edge');
+  f.spoken[0].onend(); await tick(); assert.equal(f.engine.mode, 'remote');
   f.player.stop();
 });
 
@@ -440,7 +440,7 @@ test('next audio is fetched during playback and reused without a boundary reques
   assert.equal(requests.length, 2); assert.equal(requests[1].body.text, next.text);
   const source = f.audio.src;
   requests[1].resolve(okAudio()); await tick();
-  assert.equal(f.audio.src, source); assert.equal(f.engine.mode, 'edge');
+  assert.equal(f.audio.src, source); assert.equal(f.engine.mode, 'remote');
   await f.engine.speak(next);
   assert.equal(requests.length, 2); assert.notEqual(f.audio.src, source);
   assert.equal(f.spoken.length, 0); f.engine.cancel();
@@ -500,7 +500,7 @@ test('failed prefetch leaves current audio alone and falls back only when needed
   });
   const next = nextUtterance(f);
   await f.engine.speak(f.utterance, next); await tick();
-  assert.equal(f.engine.mode, 'edge'); assert.equal(f.engine.failed, false);
+  assert.equal(f.engine.mode, 'remote'); assert.equal(f.engine.failed, false);
   assert.equal(f.spoken.length, 0);
   await f.engine.speak(next);
   assert.equal(f.spoken.length, 1); assert.equal(f.spoken[0].text, next.text);
@@ -574,7 +574,7 @@ test('HTTP 502 retries the identical request once and keeps Edge after success',
   });
   await f.engine.speak(f.utterance);
   assert.equal(bodies.length, 2); assert.equal(bodies[0], bodies[1]);
-  assert.equal(f.engine.mode, 'edge'); assert.equal(f.engine.failed, false);
+  assert.equal(f.engine.mode, 'remote'); assert.equal(f.engine.failed, false);
   assert.equal(f.spoken.length, 0); f.engine.cancel();
 });
 
@@ -604,7 +604,7 @@ test('prefetch performs at most two attempts and its success is reused at playba
   await f.engine.speak(f.utterance, next); await tick();
   assert.equal(calls, 3); assert.equal(f.spoken.length, 0);
   await f.engine.speak(next);
-  assert.equal(calls, 3); assert.equal(f.engine.mode, 'edge'); f.engine.cancel();
+  assert.equal(calls, 3); assert.equal(f.engine.mode, 'remote'); f.engine.cancel();
 });
 
 test('Stop after the first 502 prevents retry and fallback', async () => {
@@ -650,4 +650,49 @@ test('reported clarification excerpt advances through all passages with zero or 
     assert.equal(player.state, 'ended'); assert.equal(f.spoken.length, 0);
     assert.equal(timers.length, 0); player.stop();
   }
+});
+
+test('Gemini requests its own readiness and speech, reports actual engine and latency', async () => {
+  const calls = [];
+  const f = fixture(async (url, options) => {
+    calls.push({ url, options });
+    return url.endsWith('ready') ? { ok: true, json: async () => ({ status: 'ready' }) } : okAudio();
+  });
+  f.config.source = 'gemini';
+  assert.equal(await f.engine.connect(), true);
+  f.engine.recovering = false;
+  await f.engine.speak(f.utterance);
+  assert.match(calls[0].url, /gemini-ready$/);
+  assert.match(calls[1].url, /gemini-speech$/);
+  assert.deepEqual(JSON.parse(calls[1].options.body), { text: f.utterance.text });
+  assert.match(f.reports.at(-1), /Actual: Gemini TTS.*gemini-4-live.*\d+ ms/);
+  assert.equal(f.spoken.length, 0);
+  assert.notEqual(f.engine.connectionKey(f.config), f.engine.connectionKey({ ...f.config, source: 'auto' }));
+  assert.notEqual(f.engine.audioKey(f.utterance, f.config), f.engine.audioKey(f.utterance, { ...f.config, source: 'auto' }));
+  f.engine.cancel();
+});
+
+test('Gemini quota failure falls back once and retains reason for later chunks', async () => {
+  let calls = 0;
+  const f = fixture(async () => {
+    calls++;
+    return { ok: false, status: 429, json: async () => ({ error: 'Gemini quota or rate limit reached.' }) };
+  });
+  f.config.source = 'gemini';
+  await f.engine.speak(f.utterance);
+  await f.engine.speak(f.utterance);
+  assert.equal(calls, 1);
+  assert.equal(f.spoken.length, 2);
+  assert.match(f.reports.at(-1), /quota.*Fallback.*Actual: Device voice/);
+  f.engine.cancel();
+});
+
+test('Gemini missing key readiness is terminal and explicit', async () => {
+  const f = fixture(async () => ({ ok: false, status: 503,
+    json: async () => ({ error: 'Gemini API key is missing on the server.' }) }));
+  f.config.source = 'gemini';
+  assert.equal(await f.engine.connect(), false);
+  await f.engine.speak(f.utterance);
+  assert.match(f.reports.at(-1), /key is missing.*Actual: Device voice/);
+  f.engine.cancel();
 });
