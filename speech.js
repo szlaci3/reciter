@@ -18,7 +18,7 @@
     if (rest) result.push(rest);
     return result;
   }
-  function edgeSegments(text) {
+  function remoteSegments(text) {
     // Keep normal sentences intact. Bound requests below the server's 2000
     // character limit, even for pasted text without sentence punctuation.
     const target = 300, limit = 900;
@@ -169,7 +169,7 @@
       try { this.synth.speak(utterance, next); } catch { utterance.onerror({ error: 'speech unavailable' }); }
     }
   }
-  const api = { passages, segments, edgeSegments, Player };
+  const api = { passages, segments, remoteSegments, Player };
   if (typeof module !== 'undefined') module.exports = api;
   else root.ReciterSpeech = api;
 })(globalThis);
