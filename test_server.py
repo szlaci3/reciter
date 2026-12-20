@@ -267,5 +267,89 @@ class DeploymentSmokeTest(AioHTTPTestCase):
         self.assertNotIn(CLOUD_KEY, output.getvalue())
 
 
+class GeminiServiceTest(AioHTTPTestCase):
+    async def get_application(self):
+        self.generate = AsyncMock(return_value=b'fake-wav')
+        return create_app('abcd', ['https://reciter.example'], gemini_key='test-key',
+                          gemini_synthesize=self.generate)
+
+    async def test_gemini_auth_cors_cache_and_errors(self):
+        from gemini_speech import GeminiError
+        headers = {'Authorization': 'Bearer abcd', 'Origin': 'https://reciter.example'}
+        for path, method in [('/api/gemini-ready', self.client.get),
+                             ('/api/gemini-speech', self.client.post)]:
+            self.assertEqual((await method(path)).status, 401)
+            self.assertEqual((await method(path, headers={**headers, 'Origin': 'https://other.example'})).status, 403)
+        self.assertEqual((await self.client.get('/api/gemini-ready', headers=headers)).status, 200)
+        for _ in range(2):
+            response = await self.client.post('/api/gemini-speech', headers=headers, json={'text': 'Read me.'})
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers['Content-Type'], 'audio/wav')
+            self.assertEqual(response.headers['Access-Control-Allow-Origin'], 'https://reciter.example')
+            self.assertEqual(await response.read(), b'fake-wav')
+        self.generate.assert_awaited_once_with('test-key', 'Read me.')
+        self.assertEqual((await self.client.post('/api/gemini-speech', headers=headers, json={'text': 'x' * 2001})).status, 400)
+        self.generate.side_effect = GeminiError('Gemini quota or rate limit reached.', 429)
+        response = await self.client.post('/api/gemini-speech', headers=headers, json={'text': 'Another sentence.'})
+        self.assertEqual(response.status, 429)
+        self.assertIn('quota', (await response.json())['error'])
+
+
+class GeminiMissingKeyTest(AioHTTPTestCase):
+    async def get_application(self):
+        return create_app('abcd', gemini_key='')
+
+    async def test_missing_key_leaves_service_healthy(self):
+        headers = {'Authorization': 'Bearer abcd'}
+        self.assertEqual((await self.client.get('/healthz')).status, 200)
+        for path, method in [('/api/gemini-ready', self.client.get),
+                             ('/api/gemini-speech', self.client.post)]:
+            response = await method(path, headers=headers)
+            self.assertEqual(response.status, 503)
+            self.assertIn('missing', (await response.json())['error'])
+
+
+class GeminiProtocolTest(AioHTTPTestCase):
+    async def get_application(self):
+        from aiohttp import web
+        import base64
+        self.events = []
+        self.interrupted = False
+
+        async def live(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            self.events.append(await ws.receive_json())
+            await ws.send_json({'setupComplete': {}})
+            self.events.append(await ws.receive_json())
+            await ws.send_json({'serverContent': {'modelTurn': {'parts': [
+                {'inlineData': {'mimeType': 'audio/pcm;rate=24000', 'data': base64.b64encode(b'\x01\x00' * 100).decode()}},
+                {'inlineData': {'mimeType': 'audio/pcm;rate=24000', 'data': base64.b64encode(b'\x02\x00' * 50).decode()}}
+            ]}}})
+            await ws.send_json({'serverContent': {'interrupted': self.interrupted, 'turnComplete': True}})
+            await ws.close()
+            return ws
+
+        app = web.Application()
+        app.router.add_get('/live', live)
+        return app
+
+    async def test_exact_model_turn_and_complete_pcm(self):
+        import io
+        import wave
+        from gemini_speech import synthesize, GeminiError
+        with patch('gemini_speech.URL', str(self.server.make_url('/live'))):
+            audio = await synthesize('test-key', 'Read me.')
+            setup, turn = self.events
+            self.assertEqual(setup['setup']['model'], 'models/gemini-4-live')
+            self.assertEqual(setup['setup']['generationConfig']['responseModalities'], ['AUDIO'])
+            self.assertEqual(turn['clientContent'], {'turns': [{'role': 'user', 'parts': [{'text': 'Read me.'}]}], 'turnComplete': True})
+            with wave.open(io.BytesIO(audio)) as wav:
+                self.assertEqual((wav.getframerate(), wav.getnchannels(), wav.getsampwidth(), wav.getnframes()), (24000, 1, 2, 150))
+            self.interrupted = True
+            with self.assertRaisesRegex(GeminiError, 'interrupted'):
+                await synthesize('test-key', 'Read me.')
+
+
 if __name__ == '__main__':
     unittest.main()

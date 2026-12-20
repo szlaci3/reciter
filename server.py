@@ -14,9 +14,10 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 import edge_tts
+from gemini_speech import GeminiError, synthesize
 
 ROOT = Path(__file__).resolve().parent
-FRONTEND = ('index.html', 'style.css', 'speech.js', 'edge-speech.js', 'app.js',
+FRONTEND = ('index.html', 'favicon.svg', 'style.css', 'speech.js', 'edge-speech.js', 'app.js',
             'library.js', 'library-ui.js', 'learning.js', 'package-ui.js', 'dexie.js', 'dexie.LICENSE')
 
 
@@ -90,8 +91,12 @@ def server_config(argv=None, environ=None):
     return args
 
 
-def create_app(token, origins=(), communicate=edge_tts.Communicate, list_voices=edge_tts.list_voices):
+def create_app(token, origins=(), communicate=edge_tts.Communicate, list_voices=edge_tts.list_voices,
+               gemini_key=None, gemini_synthesize=synthesize):
     cache = OrderedDict()
+    gemini_cache = OrderedDict()
+    gemini_gate = asyncio.Semaphore(2)
+    gemini_key = os.environ.get('GEMINI_API_KEY', '') if gemini_key is None else gemini_key
     voice_names = set()
     gate = asyncio.Semaphore(2)
 
@@ -166,6 +171,35 @@ def create_app(token, origins=(), communicate=edge_tts.Communicate, list_voices=
         cache.move_to_end(key)
         return web.Response(body=cache[key], content_type='audio/mpeg')
 
+    async def gemini_ready(request):
+        if not gemini_key:
+            return web.json_response({'error': 'Gemini API key is missing on the server.'}, status=503)
+        return web.json_response({'status': 'ready'})
+
+    async def gemini_speech(request):
+        if not gemini_key:
+            return await gemini_ready(request)
+        try:
+            data = await request.json()
+            text = data.get('text') if isinstance(data, dict) else None
+            if not isinstance(text, str) or not text.strip() or len(text) > 2000:
+                raise ValueError()
+        except (ValueError, TypeError):
+            return web.json_response({'error': 'Invalid Gemini text.'}, status=400)
+        try:
+            async with asyncio.timeout(27):
+                async with gemini_gate:
+                    if text not in gemini_cache:
+                        gemini_cache[text] = await gemini_synthesize(gemini_key, text)
+                        while len(gemini_cache) > 16:
+                            gemini_cache.popitem(last=False)
+                    gemini_cache.move_to_end(text)
+                    return web.Response(body=gemini_cache[text], content_type='audio/wav')
+        except GeminiError as error:
+            return web.json_response({'error': str(error)}, status=error.status)
+        except TimeoutError:
+            return web.json_response({'error': 'Gemini speech timed out.'}, status=504)
+
     async def frontend(request):
         name = request.match_info.get('name', 'index.html')
         if name not in FRONTEND:
@@ -179,7 +213,7 @@ def create_app(token, origins=(), communicate=edge_tts.Communicate, list_voices=
         except FileNotFoundError:
             raise web.HTTPNotFound()
         content_type = {'.html': 'text/html', '.css': 'text/css',
-                        '.js': 'text/javascript'}.get(path.suffix, 'text/plain')
+                        '.js': 'text/javascript', '.svg': 'image/svg+xml'}.get(path.suffix, 'text/plain')
         return web.Response(body=body, content_type=content_type,
                             headers={'X-Reciter-Static': 'buffered-v1'})
 
@@ -192,6 +226,8 @@ def create_app(token, origins=(), communicate=edge_tts.Communicate, list_voices=
     app.router.add_get('/healthz', health)
     app.router.add_get('/api/voices', voices)
     app.router.add_post('/api/speech', speech)
+    app.router.add_get('/api/gemini-ready', gemini_ready)
+    app.router.add_post('/api/gemini-speech', gemini_speech)
     app.router.add_route('OPTIONS', '/api/{name}', options)
     app.router.add_get('/', frontend)
     app.router.add_get('/{name}', frontend)

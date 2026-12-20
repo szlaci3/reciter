@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101614">
@@ -80,24 +81,24 @@ Choose a short passage you want to learn today. Listen once for the main idea, t
     </section>
     <section aria-labelledby="voice-heading">
       <h2 id="voice-heading">Make it comfortable</h2>
-      <label for="source">Speech source</label><select id="source"><option value="auto">Edge · automatic phone fallback</option><option value="browser">Phone voice only</option></select>
-      <p id="connection" class="hint" role="status">Connect your speech service to load Edge voices, or use the phone voice.</p>
-      <p class="hint">Automatic mode uses your phone voice while the service wakes, then switches after a spoken segment when Edge audio is ready. If your phone asks, tap Play to allow Edge audio.</p>
+      <label for="source">Speech source</label><select id="source"><option value="browser">Device voice</option><option value="auto">Edge TTS</option><option value="gemini">Gemini TTS</option></select>
+      <p id="connection" class="hint" role="status">Connect your speech service to use Edge or Gemini, or choose Device voice.</p>
+      <p class="hint">Remote engines use device voice while the service wakes or if synthesis fails. Connect before Play for a clean comparison. If asked, tap Play to allow audio.</p>
       <details><summary>Speech service connection</summary>
         <label for="pc-url">Service address · PC or cloud</label><input id="pc-url" type="url" placeholder="https://your-service.onrender.com" autocomplete="off">
         <label for="pc-key">Service access key</label><input id="pc-key" type="password" maxlength="128" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="Paste your access key">
         <p class="hint">For your PC, enter its four lowercase letters. For cloud hosting, paste the full access key, preserving capitals and symbols. The key is kept for this tab’s session. A hosted HTTPS page needs an HTTPS service address.</p>
-        <button id="connect">Connect / retry Edge</button>
+        <button id="connect">Connect / retry selected engine</button>
       </details>
       <label for="edge-voice">Edge voice</label><select id="edge-voice"><option value="">Connect service to load voices…</option></select>
-      <label for="voice">Phone / fallback voice</label><select id="voice"><option value="">Loading voices…</option></select>
+      <label for="voice">Device / fallback voice</label><select id="voice"><option value="">Loading voices…</option></select>
       <p id="voice-note" class="hint"></p>
       <div class="settings">
         <label for="pitch">Pitch <output id="pitch-value" for="pitch">1.4</output><input id="pitch" type="range" min="0.5" max="2" step="0.1" value="1.4"></label>
         <label for="rate">Speed <output id="rate-value" for="rate">1.0×</output><input id="rate" type="range" min="0.5" max="1.5" step="0.1" value="1"></label>
         <label for="gap">Pause between passages <output id="gap-value" for="gap">2 s</output><input id="gap" type="range" min="0" max="10" step="0.5" value="2"></label>
       </div>
-      <p class="hint">Pitch applies to the phone voice only; Edge uses its natural pitch. Voice and speed changes apply to the next segment. Pause length applies to the next break.</p>
+      <p class="hint">Pitch applies to device voice only; remote engines use their natural pitch. Gemini uses its default voice. Voice and speed changes apply to the next segment. Pause length applies to the next break.</p>
     </section>
     <section class="player" aria-labelledby="listen-heading">
       <h2 id="listen-heading">Listen</h2>
@@ -108,7 +109,7 @@ Choose a short passage you want to learn today. Listen once for the main idea, t
       <p id="preview"></p>
       </details>
     </section>
-    <footer>Edge speech sends text to Microsoft through your configured speech service. Phone speech uses your browser’s voices. No paid speech API is configured.</footer>
+    <footer>Edge sends text to Microsoft; Gemini sends text to Google through your speech service and may consume API quota. Device voice uses your browser’s voices.</footer>
   </main>
   <audio id="edge-audio" preload="auto"></audio>
   <script>
@@ -126,6 +127,6 @@ Choose a short passage you want to learn today. Listen once for the main idea, t
     }, true);
   </script>
   <script src="dexie.js?v=4.4.6-diag2" data-source-fingerprint="275222:d069eb69"></script><script src="learning.js?v=1"></script><script src="library.js?v=4"></script><script src="library-ui.js?v=4"></script>
-  <script src="speech.js?v=4"></script><script src="edge-speech.js"></script><script src="package-ui.js?v=2"></script><script src="app.js?v=4"></script>
+  <script src="speech.js?v=4"></script><script src="edge-speech.js?v=2"></script><script src="package-ui.js?v=2"></script><script src="app.js?v=5"></script>
 </body>
 </html>
