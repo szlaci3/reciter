@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { EdgeSpeech } = require('./edge-speech.js');
+const { SpeechEngine } = require('./speech-engine.js');
 
 function fixture(fetcher, timers) {
   const spoken = [], reports = [];
@@ -10,8 +10,8 @@ function fixture(fetcher, timers) {
     pause() { this.paused = true; this.onpause?.(); },
     removeAttribute() {}
   };
-  const config = { source: 'auto', url: 'http://pc:8000', key: 'test', edgeVoice: 'en-GB-SoniaNeural' };
-  const engine = new EdgeSpeech({ speak(u) { spoken.push(u); }, cancel() {} }, () => config, m => reports.push(m), audio, fetcher, timers);
+  const config = { source: 'gemini' };
+  const engine = new SpeechEngine({ speak(u) { spoken.push(u); }, cancel() {} }, () => config, m => reports.push(m), audio, fetcher, timers);
   const utterance = { text: 'Listen carefully.', rate: 1, pitch: 1.4, voice: { name: 'Daniel' }, onend() {}, onerror() {} };
   return { engine, spoken, reports, audio, config, utterance };
 }
@@ -88,7 +88,7 @@ test('return checks are canceled when hidden, paused, stopped, or replaced by an
   f.player.stop();
 });
 
-test('PC failure falls back with same text and settings, without retrying every segment', async () => {
+test('Service failure falls back with same text and settings, without retrying every segment', async () => {
   let calls = 0;
   const f = fixture(async () => { calls++; throw new Error('Offline'); });
   await f.engine.speak(f.utterance); await f.engine.speak(f.utterance);
@@ -160,23 +160,23 @@ test('pause interrupting a pending play promise does not trigger fallback', asyn
   assert.equal(f.spoken.length, 0); assert.equal(f.engine.failed, false);
   assert.equal(f.engine.paused, true); f.engine.cancel();
 });
-test('manual browser source never contacts PC', async () => {
+test('manual browser source never contacts the service', async () => {
   const f = fixture(() => assert.fail('Must not fetch'));
   f.config.source = 'browser'; await f.engine.speak(f.utterance);
   assert.equal(f.spoken.length, 1); f.engine.cancel();
 });
-test('stop while request is pending cannot start Edge audio or browser fallback', async () => {
+test('stop while request is pending cannot start Gemini audio or browser fallback', async () => {
   let reject;
   const f = fixture(() => new Promise((_, r) => { reject = r; }));
   const pending = f.engine.speak(f.utterance); f.engine.cancel(); reject(new Error('Offline'));
   await pending; assert.equal(f.spoken.length, 0);
 });
-test('successful Edge playback advances only on audio completion', async () => {
+test('successful Gemini playback advances only on audio completion', async () => {
   let ended = 0, body;
   const f = fixture(async (_, options) => { body = JSON.parse(options.body); return { ok: true, blob: async () => new Blob(['audio']) }; });
   f.utterance.onend = () => ended++;
   await f.engine.speak(f.utterance);
-  assert.equal(body.voice, 'en-GB-SoniaNeural'); assert.equal(ended, 0);
+  assert.deepEqual(body, { text: f.utterance.text }); assert.equal(ended, 0);
   f.audio.onended(); assert.equal(ended, 1); assert.equal(f.spoken.length, 0); f.engine.cancel();
 });
 test('mobile playback permission failure asks for a tap and allows retry', async () => {
@@ -228,23 +228,23 @@ function warmFixture() {
   };
   return { ...f, requests, pending, player, fire };
 }
-const okVoices = () => ({ ok: true, json: async () => [{ name: 'en-GB-SoniaNeural', locale: 'en-GB', gender: 'Female' }] });
+const ready = () => ({ ok: true, json: async () => ({ status: 'ready' }) });
 
-test('after Edge fails, each new passage retries the selected voice without losing text', async () => {
-  const { Player, edgeSegments } = require('./speech.js');
+test('after Gemini fails, each new passage retries the selected voice without losing text', async () => {
+  const { Player, remoteSegments } = require('./speech.js');
   for (const failure of ['network', '502', 'media']) {
     const requests = [];
     let available = false;
     const f = fixture(async (_, options) => {
       requests.push(JSON.parse(options.body));
       if (!available && failure === 'network') throw new Error('Offline');
-      if (!available && failure === '502') return { ok: false, status: 502 };
+      if (!available && failure === '502') return { ok: false, status: 502, json: async () => ({}) };
       return okAudio();
     });
     f.config.warmup = true;
-    f.engine.readyKey = f.engine.connectionKey(f.config); f.engine.readyAt = Date.now();
+    f.engine.readyAt = Date.now();
     const paragraph = 'A sentence that must be read exactly once and in order. '.repeat(15).trim();
-    const expected = edgeSegments(paragraph);
+    const expected = remoteSegments(paragraph);
     const player = new Player(f.engine, text => ({ text }), () => ({ rate: 1, gap: 0 }), () => {});
     player.setText(paragraph + '\n\n' + paragraph + '\n\nRecovered passage.');
     player.play(); await tick();
@@ -258,10 +258,10 @@ test('after Edge fails, each new passage retries the selected voice without losi
         if (passage === 1 && part === expected.length - 1) available = true;
         f.spoken.at(-1).onend(); await tick();
       }
-      assert.ok(requests.length > calls, 'The next passage retries Edge');
+      assert.ok(requests.length > calls, 'The next passage retries Gemini');
     }
     assert.equal(f.engine.mode, 'remote'); assert.equal(player.utterance.text, 'Recovered passage.');
-    assert.equal(requests.at(-1).voice, f.config.edgeVoice);
+    assert.deepEqual(requests.at(-1), { text: 'Recovered passage.' });
     assert.deepEqual(f.spoken.map(u => u.text), [...expected, ...expected]);
     f.audio.onended(); assert.equal(player.state, 'ended'); player.stop();
   }
@@ -269,7 +269,7 @@ test('after Edge fails, each new passage retries the selected voice without losi
 
 test('passage retry respects the break, pause, and cancellation of a pending request', async () => {
   const f = warmFixture();
-  f.engine.readyKey = f.engine.connectionKey(f.config); f.engine.readyAt = Date.now();
+  f.engine.readyAt = Date.now();
   let resumeBreak;
   f.player.timers = { setTimeout(fn) { resumeBreak = fn; return 1; }, clearTimeout() {} };
   f.player.settings = () => ({ rate: 1, gap: 2 });
@@ -282,54 +282,32 @@ test('passage retry respects the break, pause, and cancellation of a pending req
   f.player.play();
   // Resume starts a fresh warm-up, still canceled by Stop.
   assert.equal(f.requests.length, 2);
-  f.player.stop(); f.requests[1].resolve(okVoices()); await tick();
+  f.player.stop(); f.requests[1].resolve(ready()); await tick();
   assert.equal(f.requests[1].options.signal.aborted, true);
   assert.equal(f.requests.length, 2); assert.equal(f.player.state, 'idle');
   assert.equal(f.audio.paused, true);
 });
 
 test('a passage boundary does not restart an active connection or connect in phone-only mode', async () => {
-  for (const source of ['auto', 'browser']) {
+  for (const source of ['gemini', 'browser']) {
     const f = warmFixture(); f.config.source = source;
     f.player.setText('First passage.\n\nSecond passage.'); f.player.play();
     const connection = f.engine.connection;
     f.spoken[0].onend(); await tick();
-    assert.equal(f.requests.length, source === 'auto' ? 1 : 0);
+    assert.equal(f.requests.length, source === 'gemini' ? 1 : 0);
     assert.equal(f.engine.connection, connection); assert.equal(f.spoken.length, 2);
     f.player.stop();
   }
 });
 
-test('cloud credentials retain case and symbols in voice and speech requests', async () => {
-  const f = warmFixture();
-  f.config.url = 'https://speech.example';
-  f.config.key = 'AbCd_0123456789-xyz'.repeat(3);
-  assert.equal(EdgeSpeech.validAccessKey(f.config.key), true);
-  for (const bad of ['ABCD', 'short-key', 'x'.repeat(129), ' '.repeat(32)]) {
-    assert.equal(EdgeSpeech.validAccessKey(bad), false);
-  }
-  f.player.play(); f.requests[0].resolve(okVoices()); await tick();
-  for (const request of f.requests) assert.equal(request.options.headers.Authorization, 'Bearer ' + f.config.key);
-  assert.equal(f.requests.length, 2); f.player.stop();
-});
-
-test('cloud credentials are never sent over plain HTTP', async () => {
-  const f = warmFixture(); f.config.key = 'AbCd_0123456789-xyz'.repeat(3);
-  f.player.play(); await tick();
-  assert.equal(f.requests.length, 0); assert.equal(f.spoken.length, 1);
-  const result = await f.engine.requestAudio(f.utterance, f.config).result;
-  assert.match(result.error.message, /HTTPS/);
-  assert.equal(f.requests.length, 0); f.player.stop();
-});
-
-test('Daniel starts immediately while waking; Edge takes over at the next unread segment without loss', async () => {
+test('Daniel starts immediately while waking; Gemini takes over at the next unread segment without loss', async () => {
   const f = warmFixture();
   f.player.play();
-  assert.equal(f.spoken.length, 1); assert.match(f.requests[0].url, /api\/voices$/);
+  assert.equal(f.spoken.length, 1); assert.match(f.requests[0].url, /api\/gemini-ready$/);
   assert.equal(f.engine.mode, 'browser');
   const expected = [...f.player.parts, 'Final passage.'];
   const heard = [f.spoken[0].text];
-  f.requests[0].resolve(okVoices()); await tick();
+  f.requests[0].resolve(ready()); await tick();
   assert.equal(f.engine.mode, 'browser'); assert.equal(f.audio.paused, true);
   assert.equal(JSON.parse(f.requests[1].options.body).text, expected[1]);
   f.requests[1].resolve(okAudio()); await tick();
@@ -346,7 +324,7 @@ test('Daniel starts immediately while waking; Edge takes over at the next unread
 
 test('slow recovery audio never delays Daniel and cannot play an already spoken segment', async () => {
   const f = warmFixture(); f.player.play();
-  f.requests[0].resolve(okVoices()); await tick();
+  f.requests[0].resolve(ready()); await tick();
   const obsolete = f.requests[1];
   f.spoken[0].onend();
   assert.equal(f.spoken.length, 2); assert.equal(f.engine.mode, 'browser');
@@ -372,18 +350,17 @@ test('warm-up has six bounded attempts and stays on Daniel after exhaustion', as
   f.player.stop();
 });
 
-test('Stop, navigation and source changes invalidate a late voice catalogue', async () => {
+test('Stop, navigation and source changes invalidate a late readiness', async () => {
   for (const action of ['stop', 'navigate', 'source']) {
-    const f = warmFixture(); let catalogues = 0;
-    f.engine.onVoices = () => catalogues++;
+    const f = warmFixture(); const readyAt = f.engine.readyAt;
     f.player.play(); const old = f.requests[0];
     if (action === 'navigate') f.player.select(1);
     else {
       if (action === 'source') f.config.source = 'browser';
       f.player.stop();
     }
-    old.resolve(okVoices()); await tick();
-    assert.equal(catalogues, 0); assert.equal(old.options.signal.aborted, true);
+    old.resolve(ready()); await tick();
+    assert.equal(f.engine.readyAt || 0, readyAt || 0); assert.equal(old.options.signal.aborted, true);
     assert.equal(f.audio.paused, true); f.player.stop();
     assert.equal(f.pending.size, 0);
   }
@@ -397,7 +374,7 @@ test('Stop during retry delay cancels all further connection attempts', async ()
   assert.equal(f.pending.size, 0); assert.equal(f.requests.length, 1);
 });
 
-test('authentication errors and malformed catalogues end warm-up without retries', async () => {
+test('authentication errors and malformed readiness end warm-up without retries', async () => {
   for (const response of [{ ok: false, status: 401 }, { ok: false, status: 403 },
     { ok: true, json: async () => [{ name: 'broken' }] }]) {
     const f = warmFixture(); f.player.play();
@@ -407,11 +384,11 @@ test('authentication errors and malformed catalogues end warm-up without retries
   }
 });
 
-test('paused Daniel stays paused when Edge becomes ready', async () => {
+test('paused Daniel stays paused when Gemini becomes ready', async () => {
   const f = warmFixture();
   f.engine.native.pause = () => {}; f.engine.native.resume = () => {};
   f.player.play(); f.player.pause();
-  f.requests[0].resolve(okVoices()); await tick();
+  f.requests[0].resolve(ready()); await tick();
   f.requests[1].resolve(okAudio()); await tick();
   assert.equal(f.player.state, 'paused'); assert.equal(f.audio.paused, true);
   f.player.play(); assert.equal(f.engine.mode, 'browser');
@@ -422,7 +399,7 @@ test('paused Daniel stays paused when Edge becomes ready', async () => {
 test('Phone voice only never initiates warm-up and completion cancels a pending wake', async () => {
   const f = warmFixture(); f.config.source = 'browser'; f.player.play();
   assert.equal(f.requests.length, 0); f.player.stop();
-  f.config.source = 'auto'; f.player.setText('A short passage.'); f.player.play();
+  f.config.source = 'gemini'; f.player.setText('A short passage.'); f.player.play();
   f.spoken.at(-1).onend(); await tick();
   assert.equal(f.player.state, 'ended'); assert.equal(f.requests[0].options.signal.aborted, true);
   assert.equal(f.pending.size, 0); f.player.stop();
@@ -475,20 +452,17 @@ test('cancel aborts prefetch and late completion cannot start or replace audio',
   assert.equal(f.spoken.length, 0);
 });
 
-test('changed rate, voice, address, key or text never consumes stale prepared audio', async () => {
-  for (const change of ['rate', 'edgeVoice', 'url', 'key', 'text']) {
+test('changed rate or text never consumes stale prepared audio', async () => {
+  for (const change of ['rate', 'text']) {
     const bodies = [];
     const f = fixture(async (_, options) => { bodies.push(JSON.parse(options.body)); return okAudio(); });
     const next = nextUtterance(f);
     await f.engine.speak(f.utterance, next);
     if (change === 'rate') next.rate = 1.2;
     else if (change === 'text') next.text = 'Edited material.';
-    else if (change === 'url') f.config.url = 'http://other-pc:8000';
-    else f.config[change] += 'changed';
     await f.engine.speak(next);
     assert.equal(bodies.length, 3, change);
-    assert.equal(bodies[2].text, next.text); assert.equal(bodies[2].rate, next.rate);
-    assert.equal(bodies[2].voice, f.config.edgeVoice); f.engine.cancel();
+    assert.deepEqual(bodies[2], { text: next.text }); f.engine.cancel();
   }
 });
 
@@ -496,7 +470,7 @@ test('failed prefetch leaves current audio alone and falls back only when needed
   let calls = 0;
   const f = fixture(async () => {
     if (++calls === 1) return okAudio();
-    throw new Error('PC disconnected');
+    throw new Error('Service disconnected');
   });
   const next = nextUtterance(f);
   await f.engine.speak(f.utterance, next); await tick();
@@ -519,7 +493,7 @@ test('manual phone speech discards prepared audio and does not prefetch', async 
 });
 
 test('player prepares across chunks and passages while keeping the passage break and Replay', async () => {
-  const { Player, edgeSegments } = require('./speech.js');
+  const { Player, remoteSegments } = require('./speech.js');
   const texts = [];
   const f = fixture(async (_, options) => { texts.push(JSON.parse(options.body).text); return okAudio(); });
   const pending = new Map(); let id = 0;
@@ -529,7 +503,7 @@ test('player prepares across chunks and passages while keeping the passage break
   };
   const player = new Player(f.engine, text => ({ text }), () => ({ rate: 1, gap: 2 }), () => {}, timers);
   const paragraph = 'A useful sentence about the subject. '.repeat(15).trim();
-  const parts = edgeSegments(paragraph);
+  const parts = remoteSegments(paragraph);
   assert.equal(parts.length, 2);
   player.setText(paragraph + '\n\nFinal passage.'); player.play(); await tick();
   assert.deepEqual(texts, parts);
@@ -546,13 +520,13 @@ test('player prepares across chunks and passages while keeping the passage break
 });
 
 test('phone selection keeps short chunks and fallback preserves current passage boundaries', async () => {
-  const { Player, edgeSegments, segments } = require('./speech.js');
-  const f = fixture(async () => { throw new Error('PC offline'); });
+  const { Player, remoteSegments, segments } = require('./speech.js');
+  const f = fixture(async () => { throw new Error('Service offline'); });
   const text = 'An explanation that must be spoken in the correct order. '.repeat(23).trim();
   f.config.source = 'browser';
   assert.deepEqual(f.engine.segmentText(text), segments(text));
-  f.config.source = 'auto';
-  const expected = edgeSegments(text);
+  f.config.source = 'gemini';
+  const expected = remoteSegments(text);
   assert.deepEqual(f.engine.segmentText(text), expected);
   assert.ok(expected.length > 1);
   const player = new Player(f.engine, text => ({ text }), () => ({ rate: 1, gap: 0 }), () => {});
@@ -566,67 +540,23 @@ test('phone selection keeps short chunks and fallback preserves current passage 
   assert.deepEqual(f.engine.segmentText(text), segments(text)); player.stop();
 });
 
-test('HTTP 502 retries the identical request once and keeps Edge after success', async () => {
-  const bodies = [];
-  const f = fixture(async (_, options) => {
-    bodies.push(options.body);
-    return bodies.length === 1 ? { ok: false, status: 502 } : okAudio();
-  });
-  await f.engine.speak(f.utterance);
-  assert.equal(bodies.length, 2); assert.equal(bodies[0], bodies[1]);
-  assert.equal(f.engine.mode, 'remote'); assert.equal(f.engine.failed, false);
-  assert.equal(f.spoken.length, 0); f.engine.cancel();
-});
-
-test('two HTTP 502 responses abandon Edge and fall back once without a third attempt', async () => {
+test('HTTP 502 falls back once without synthesis retry', async () => {
   let calls = 0;
-  const f = fixture(async () => { calls++; return { ok: false, status: 502 }; });
+  const f = fixture(async () => { calls++; return { ok: false, status: 502, json: async () => ({}) }; });
   await f.engine.speak(f.utterance);
-  assert.equal(calls, 2); assert.equal(f.spoken.length, 1);
-  assert.match(f.reports.at(-1), /502.*after 2 attempts/);
+  assert.equal(calls, 1); assert.equal(f.spoken.length, 1);
+  assert.match(f.reports.at(-1), /502.*Fallback/);
   await f.engine.speak(nextUtterance(f));
-  assert.equal(calls, 2); assert.equal(f.spoken.length, 2); f.engine.cancel();
+  assert.equal(calls, 1); assert.equal(f.spoken.length, 2); f.engine.cancel();
 });
 
 test('authentication and validation failures do not retry', async () => {
   for (const status of [400, 401, 403]) {
     let calls = 0;
-    const f = fixture(async () => { calls++; return { ok: false, status }; });
+    const f = fixture(async () => { calls++; return { ok: false, status, json: async () => ({}) }; });
     await f.engine.speak(f.utterance);
     assert.equal(calls, 1); assert.equal(f.spoken.length, 1); f.engine.cancel();
   }
-});
-
-test('prefetch performs at most two attempts and its success is reused at playback', async () => {
-  let calls = 0;
-  const f = fixture(async () => ++calls === 2 ? { ok: false, status: 502 } : okAudio());
-  const next = nextUtterance(f);
-  await f.engine.speak(f.utterance, next); await tick();
-  assert.equal(calls, 3); assert.equal(f.spoken.length, 0);
-  await f.engine.speak(next);
-  assert.equal(calls, 3); assert.equal(f.engine.mode, 'remote'); f.engine.cancel();
-});
-
-test('Stop after the first 502 prevents retry and fallback', async () => {
-  let calls = 0;
-  const f = fixture(async () => {
-    calls++;
-    return { ok: false, status: 502, body: { async cancel() { f.engine.cancel(); } } };
-  });
-  await f.engine.speak(f.utterance);
-  assert.equal(calls, 1); assert.equal(f.spoken.length, 0);
-  assert.equal(f.engine.mode, null);
-});
-
-test('pausing during the second attempt keeps returned audio paused', async () => {
-  let calls = 0, resolve;
-  const f = fixture(() => ++calls === 1 ? Promise.resolve({ ok: false, status: 502 })
-    : new Promise(r => { resolve = r; }));
-  const pending = f.engine.speak(f.utterance); await tick();
-  assert.equal(calls, 2); f.engine.pause();
-  resolve(okAudio()); await pending;
-  assert.equal(f.audio.paused, true); assert.equal(f.spoken.length, 0);
-  f.engine.resume(); assert.equal(f.audio.paused, false); f.engine.cancel();
 });
 
 test('reported clarification excerpt advances through all passages with zero or three-second gaps', async () => {
@@ -667,8 +597,10 @@ test('Gemini requests its own readiness and speech, reports actual engine and la
   assert.deepEqual(JSON.parse(calls[1].options.body), { text: f.utterance.text });
   assert.match(f.reports.at(-1), /Actual: Gemini TTS.*gemini-4-live.*\d+ ms/);
   assert.equal(f.spoken.length, 0);
-  assert.notEqual(f.engine.connectionKey(f.config), f.engine.connectionKey({ ...f.config, source: 'auto' }));
-  assert.notEqual(f.engine.audioKey(f.utterance, f.config), f.engine.audioKey(f.utterance, { ...f.config, source: 'auto' }));
+  assert.notEqual(f.engine.audioKey(f.utterance, f.config), f.engine.audioKey(f.utterance, { ...f.config, source: 'browser' }));
+  assert.equal(calls[0].url, '/api/gemini-ready');
+  assert.equal(calls[1].url, '/api/gemini-speech');
+  assert.equal(calls[1].options.headers.Authorization, undefined);
   f.engine.cancel();
 });
 

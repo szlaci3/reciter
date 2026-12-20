@@ -15,7 +15,7 @@ async function page(t, { legacy = 'Legacy title.\n\nLegacy second passage.', bef
   const dom = new JSDOM(source('index.html'), { url: 'http://reciter.test', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window, spoken = [];
   const indexedDB = database || new IDBFactory();
-  Object.assign(w, { indexedDB, IDBKeyRange, structuredClone, fetch: async () => { throw new Error('No PC configured'); } });
+  Object.assign(w, { indexedDB, IDBKeyRange, structuredClone, fetch: async () => { throw new Error('Speech service unavailable'); } });
   let canceled = 0;
   w.speechSynthesis = { getVoices: () => [], addEventListener() {}, speak: u => spoken.push(u),
     cancel() { canceled++; }, pause() {}, resume() {} };
@@ -23,7 +23,7 @@ async function page(t, { legacy = 'Legacy title.\n\nLegacy second passage.', bef
   w.HTMLMediaElement.prototype.pause = function () {};
   w.HTMLMediaElement.prototype.play = async function () {};
   w.localStorage.setItem('reciter-listening-v1', JSON.stringify({ text: legacy, source: 'browser' }));
-  for (const name of ['dexie.js', 'learning.js', 'library.js', 'library-ui.js', 'speech.js', 'edge-speech.js', 'package-ui.js']) w.eval(source(name));
+  for (const name of ['dexie.js', 'learning.js', 'library.js', 'library-ui.js', 'speech.js', 'speech-engine.js', 'package-ui.js']) w.eval(source(name));
   const instances = [];
   const Store = w.ReciterLibrary.LibraryStore;
   w.ReciterLibrary.LibraryStore = class extends Store { constructor(...args) { super(...args); instances.push(this); } };
@@ -44,11 +44,10 @@ test('Automatic Play speaks while connecting; Connect preserves playback and Pho
   const p = await page(t, { beforeApp(w) {
     w.fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }));
   } });
-  p.edit('pc-url', 'http://speech.test'); p.edit('pc-key', 'test');
-  p.$('source').value = 'auto'; p.$('source').dispatchEvent(new p.w.Event('change'));
+  p.$('source').value = 'gemini'; p.$('source').dispatchEvent(new p.w.Event('change'));
   p.$('play').click();
   assert.equal(p.spoken.length, 1); assert.match(p.$('connection').textContent, /waking/);
-  assert.match(requests[0].url, /api\/voices$/);
+  assert.match(requests[0].url, /api\/gemini-ready$/);
   const canceled = p.canceled();
   p.$('connect').click();
   assert.equal(p.canceled(), canceled); assert.equal(p.spoken.length, 1);
@@ -56,25 +55,32 @@ test('Automatic Play speaks while connecting; Connect preserves playback and Pho
   p.$('source').value = 'browser'; p.$('source').dispatchEvent(new p.w.Event('change'));
   assert.equal(requests[1].options.signal.aborted, true);
   const status = p.$('connection').textContent;
-  for (const request of requests) request.resolve({ ok: true, json: async () => [
-    { name: 'en-GB-SoniaNeural', locale: 'en-GB', gender: 'Female' }
-  ] });
+  for (const request of requests) request.resolve({ ok: true, json: async () => ({ status: 'ready' }) });
   await new Promise(setImmediate);
   assert.equal(p.$('connection').textContent, status);
-  assert.equal(p.$('edge-voice').options.length, 1);
+  assert.equal(p.$('source').querySelector('[value=auto]').disabled, true);
   p.$('connect').click(); p.$('play').click();
   assert.equal(requests.length, 2); assert.equal(p.spoken.length, 2);
 });
 
-test('cloud access key survives session restore and input without truncation or persistent export', async t => {
-  const key = 'AbCd_0123456789-xyz'.repeat(3);
-  const p = await page(t, { beforeApp(w) { w.sessionStorage.setItem('reciter-pc-key', key); } });
-  assert.equal(p.$('pc-key').value, key);
-  assert.equal(p.$('pc-key').type, 'password');
-  p.edit('pc-key', key + '_NEW');
-  assert.equal(p.$('pc-key').value, key + '_NEW');
-  assert.equal(p.w.sessionStorage.getItem('reciter-pc-key'), key + '_NEW');
-  assert.ok(!p.w.localStorage.getItem('reciter-listening-v1').includes(key));
+test('legacy Edge preference migrates to Device voice and obsolete service credentials are removed', async t => {
+  const p = await page(t, { beforeApp(w) {
+    w.localStorage.setItem('reciter-listening-v1', JSON.stringify({
+      text: 'Read this.', source: 'auto', pitch: 1.2, rate: 1.3, gap: 4, edgeVoice: 'en-GB-SoniaNeural', pcUrl: 'https://old.example'
+    }));
+    w.sessionStorage.setItem('reciter-pc-key', 'old-key');
+    w.fetch = () => assert.fail('Device voice must not contact the service');
+  } });
+  assert.equal(p.$('source').value, 'browser');
+  assert.match(p.$('source').querySelector('[value=auto]').textContent, /temporarily unavailable/);
+  assert.equal(p.$('pc-key'), null);
+  assert.equal(p.w.sessionStorage.getItem('reciter-pc-key'), null);
+  const saved = JSON.parse(p.w.localStorage.getItem('reciter-listening-v1'));
+  assert.equal(saved.source, 'browser');
+  assert.equal(saved.pcUrl, undefined);
+  assert.equal(saved.edgeVoice, 'en-GB-SoniaNeural');
+  assert.equal(saved.rate, 1.3); assert.equal(saved.pitch, 1.2); assert.equal(saved.gap, 4);
+  assert.equal(p.$('material').value, 'Read this.');
 });
 
 test('library UI migrates text, creates and switches documents, and saves persistent identity', async t => {
@@ -569,7 +575,7 @@ test('empty replacement clears the editor and a selected trashed import opens Tr
 
 
 test('speech source preferences restore legacy values and Gemini; source switch cancels Gemini readiness', async t => {
-  for (const [source, label] of [['auto', 'Edge TTS'], ['browser', 'Device voice'], ['gemini', 'Gemini TTS']]) {
+  for (const [source, label] of [['browser', 'Device voice'], ['gemini', 'Gemini TTS']]) {
     const p = await page(t, { beforeApp(w) {
       w.localStorage.setItem('reciter-listening-v1', JSON.stringify({ text: 'Read this.', source }));
     } });
@@ -580,7 +586,6 @@ test('speech source preferences restore legacy values and Gemini; source switch 
   const p = await page(t, { beforeApp(w) {
     w.fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }));
   } });
-  p.edit('pc-url', 'http://speech.test'); p.edit('pc-key', 'test');
   p.$('source').value = 'gemini'; p.$('source').dispatchEvent(new p.w.Event('change'));
   assert.equal(JSON.parse(p.w.localStorage.getItem('reciter-listening-v1')).source, 'gemini');
   p.$('connect').click();

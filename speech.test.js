@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { passages, segments, edgeSegments, Player } = require('./speech.js');
+const { passages, segments, remoteSegments, Player } = require('./speech.js');
 
 function fixture() {
   const spoken = [], pending = new Map(); let nextId = 0;
@@ -23,7 +23,7 @@ test('saved text offsets resume across different segmentation without skipping t
   let checkpoint; a.player.onCheckpoint = p => { checkpoint = p; };
   a.player.setText(text); a.player.play(); a.spoken[0].onend();
   assert.ok(checkpoint.offset > 0);
-  const b = fixture(); b.player.synth.segmentText = edgeSegments;
+  const b = fixture(); b.player.synth.segmentText = remoteSegments;
   b.player.setText(text); b.player.restoreCheckpoint(checkpoint);
   assert.equal(b.spoken.length, 0); b.player.play();
   assert.ok(text.slice(checkpoint.offset).startsWith(b.spoken[0].text));
@@ -78,43 +78,43 @@ test('resume retains the interrupted utterance and errors allow retry', () => {
   player.play(); assert.equal(player.state, 'speaking');
 });
 
-test('Edge keeps a long sentence intact instead of cutting at 220 characters', () => {
+test('Remote speech keeps a long sentence intact instead of cutting at 220 characters', () => {
   const sentence = 'Advocates of vibe coding say it allows amateur programmers to produce software ' +
     'by explaining what they want and examining the generated result '.repeat(7).trim() + '.';
   assert.ok(sentence.length > 220);
-  assert.deepEqual(edgeSegments(sentence), [sentence]);
+  assert.deepEqual(remoteSegments(sentence), [sentence]);
   assert.ok(segments(sentence).length > 1);
 });
 
-test('Edge groups full sentences and keeps citations and closing quotes with them', () => {
+test('Remote speech groups full sentences and keeps citations and closing quotes with them', () => {
   const first = 'An explanation with enough detail to make the sentence quite long '.repeat(6).trim() + '.”[12][13]';
   const second = 'A separate explanation with more detail for the next sentence '.repeat(6).trim() + '.[14]';
-  assert.deepEqual(edgeSegments(first + ' ' + second), [first, second]);
-  assert.deepEqual(edgeSegments('One.[1] Two.[2] Three!'), ['One.[1] Two.[2] Three!']);
+  assert.deepEqual(remoteSegments(first + ' ' + second), [first, second]);
+  assert.deepEqual(remoteSegments('One.[1] Two.[2] Three!'), ['One.[1] Two.[2] Three!']);
 });
 
-test('Edge avoids boundaries inside common abbreviations, initials and decimals', () => {
+test('Remote speech avoids boundaries inside common abbreviations, initials and decimals', () => {
   const first = 'An introductory explanation '.repeat(21).trim() + '.';
   const second = 'Dr. A. Smith uses version 3.14, e.g. for U.S. projects.';
-  assert.deepEqual(edgeSegments(first + ' ' + second), [first, second]);
+  assert.deepEqual(remoteSegments(first + ' ' + second), [first, second]);
 });
 
-test('Edge bounds oversized and unpunctuated text without dropping content', () => {
+test('Remote speech bounds oversized and unpunctuated text without dropping content', () => {
   for (const text of ['word '.repeat(1200).trim(), 'x'.repeat(5000), '😀'.repeat(2200),
     'A detailed clause, '.repeat(220).trim() + '.']) {
-    const chunks = edgeSegments(text);
+    const chunks = remoteSegments(text);
     assert.ok(chunks.every(chunk => chunk.length > 0 && chunk.length <= 900));
     assert.equal(chunks.join('').replace(/\s/g, ''), text.replace(/\s/g, ''));
     assert.ok(chunks.every(chunk => !/[\uD800-\uDBFF]$/.test(chunk)));
   }
-  assert.deepEqual(edgeSegments('   '), []);
+  assert.deepEqual(remoteSegments('   '), []);
 });
 
-test('Edge packs sentences up to 300 characters and splits long sentences at a clause after 450', () => {
+test('Remote speech packs sentences up to 300 characters and splits long sentences at a clause after 450', () => {
   const first = 'a'.repeat(148) + '.';
   const second = 'b'.repeat(149) + '.';
-  assert.deepEqual(edgeSegments(first + ' ' + second + ' Last.'), [first + ' ' + second, 'Last.']);
+  assert.deepEqual(remoteSegments(first + ' ' + second + ' Last.'), [first + ' ' + second, 'Last.']);
   const clause = 'word '.repeat(100).trim() + ',';
   const remainder = 'more '.repeat(100).trim() + '.';
-  assert.deepEqual(edgeSegments(clause + ' ' + remainder), [clause, remainder]);
+  assert.deepEqual(remoteSegments(clause + ' ' + remainder), [clause, remainder]);
 });
