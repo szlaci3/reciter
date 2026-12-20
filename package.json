@@ -3,11 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "test": "node --test speech.test.js edge-speech.test.js library.test.js library-ui.test.js learning.test.js",
-    "vendor": "node vendor.cjs"
+    "test": "node --test speech.test.js remote-speech.test.js library.test.js library-ui.test.js learning.test.js netlify.test.mjs",
+    "vendor": "node vendor.cjs",
+    "build": "node build.cjs"
   },
   "dependencies": {
-    "dexie": "4.4.6"
+    "dexie": "4.4.6",
+    "ws": "8.21.3"
   },
   "devDependencies": {
     "acorn": "8.15.0",

@@ -35,7 +35,7 @@
       <p class="hint">Saved in this browser on this device. Choose a document to edit or listen.</p>
       <details id="backup-tools">
         <summary>Backup and transfer</summary>
-        <p class="hint">Backups include every document and Trash, with titles, text, tags and colors. Voice settings and PC access keys are not included. Files stay on your device.</p>
+        <p class="hint">Backups include every document and Trash, with titles, text, tags and colors. Voice settings are not included. Files stay on your device.</p>
         <div class="controls">
           <button id="export-database" disabled>Export database</button>
           <button id="import-database" disabled>Import database</button>
@@ -81,16 +81,13 @@ Choose a short passage you want to learn today. Listen once for the main idea, t
     </section>
     <section aria-labelledby="voice-heading">
       <h2 id="voice-heading">Make it comfortable</h2>
-      <label for="source">Speech source</label><select id="source"><option value="browser">Device voice</option><option value="auto">Edge TTS</option><option value="gemini">Gemini TTS</option></select>
-      <p id="connection" class="hint" role="status">Connect your speech service to use Edge or Gemini, or choose Device voice.</p>
-      <p class="hint">Remote engines use device voice while the service wakes or if synthesis fails. Connect before Play for a clean comparison. If asked, tap Play to allow audio.</p>
+      <label for="source">Speech source</label><select id="source"><option value="browser">Device voice</option><option value="auto" disabled>Edge TTS (temporarily unavailable)</option><option value="gemini">Gemini TTS</option></select>
+      <p id="connection" class="hint" role="status">Choose Gemini TTS or Device voice.</p>
+      <p class="hint">Gemini uses device voice while the service starts or if synthesis fails. Connect before Play for a clean comparison. If asked, tap Play to allow audio.</p>
       <details><summary>Speech service connection</summary>
-        <label for="pc-url">Service address · PC or cloud</label><input id="pc-url" type="url" placeholder="https://your-service.onrender.com" autocomplete="off">
-        <label for="pc-key">Service access key</label><input id="pc-key" type="password" maxlength="128" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="Paste your access key">
-        <p class="hint">For your PC, enter its four lowercase letters. For cloud hosting, paste the full access key, preserving capitals and symbols. The key is kept for this tab’s session. A hosted HTTPS page needs an HTTPS service address.</p>
         <button id="connect">Connect / retry selected engine</button>
       </details>
-      <label for="edge-voice">Edge voice</label><select id="edge-voice"><option value="">Connect service to load voices…</option></select>
+      <label for="edge-voice">Edge voice</label><select id="edge-voice" disabled><option value="">Temporarily unavailable</option></select>
       <label for="voice">Device / fallback voice</label><select id="voice"><option value="">Loading voices…</option></select>
       <p id="voice-note" class="hint"></p>
       <div class="settings">
@@ -109,7 +106,7 @@ Choose a short passage you want to learn today. Listen once for the main idea, t
       <p id="preview"></p>
       </details>
     </section>
-    <footer>Edge sends text to Microsoft; Gemini sends text to Google through your speech service and may consume API quota. Device voice uses your browser’s voices.</footer>
+    <footer>Gemini sends text to Google through Netlify Functions and may consume API quota. Device voice uses your browser’s voices.</footer>
   </main>
   <audio id="edge-audio" preload="auto"></audio>
   <script>
@@ -127,6 +124,6 @@ Choose a short passage you want to learn today. Listen once for the main idea, t
     }, true);
   </script>
   <script src="dexie.js?v=4.4.6-diag2" data-source-fingerprint="275222:d069eb69"></script><script src="learning.js?v=1"></script><script src="library.js?v=4"></script><script src="library-ui.js?v=4"></script>
-  <script src="speech.js?v=4"></script><script src="edge-speech.js?v=2"></script><script src="package-ui.js?v=2"></script><script src="app.js?v=5"></script>
+  <script src="speech.js?v=4"></script><script src="remote-speech.js?v=1"></script><script src="package-ui.js?v=2"></script><script src="app.js?v=6"></script>
 </body>
 </html>
