@@ -9,7 +9,12 @@
     if (Number.isFinite(saved[key])) $(key).value = saved[key];
   }
   let voices = [], preferred = typeof saved.voice === 'string' ? saved.voice : null;
-  $('source').value = ['browser', 'gemini'].includes(saved.source) ? saved.source : 'auto';
+  const source = ['browser', 'gemini'].includes(saved.source) ? saved.source : 'browser';
+  if (saved.source === 'auto') {
+    saved.source = source;
+    try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch { /* Private browsing may deny storage. */ }
+  }
+  $('source').value = source;
   $('pc-url').value = saved.pcUrl || (/^(localhost|127\.0\.0\.1|192\.168\.|10\.)/.test(location.hostname) ? location.origin : '');
   try { $('pc-key').value = sessionStorage.getItem('reciter-pc-key') || ''; } catch {}
   if (!EdgeSpeech.validAccessKey($('pc-key').value)) $('pc-key').value = '';
@@ -82,7 +87,7 @@
   function connect() {
     save();
     if ($('source').value === 'browser') {
-      $('connection').textContent = 'Device voice selected. Choose Edge TTS or Gemini TTS to connect.';
+      $('connection').textContent = 'Device voice selected. Choose Gemini TTS to connect.';
       return;
     }
     engine.connect();

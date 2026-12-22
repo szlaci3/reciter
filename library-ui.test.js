@@ -39,16 +39,16 @@ async function page(t, { legacy = 'Legacy title.\n\nLegacy second passage.', bef
   return { w, $, edit, saved, spoken, store: instances[0], database: indexedDB, canceled: () => canceled };
 }
 
-test('Automatic Play speaks while connecting; Connect preserves playback and Phone only cancels the wake', async t => {
+test('Gemini Play speaks while connecting; Connect preserves playback and Device voice cancels the wake', async t => {
   const requests = [];
   const p = await page(t, { beforeApp(w) {
     w.fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }));
   } });
   p.edit('pc-url', 'http://speech.test'); p.edit('pc-key', 'test');
-  p.$('source').value = 'auto'; p.$('source').dispatchEvent(new p.w.Event('change'));
+  p.$('source').value = 'gemini'; p.$('source').dispatchEvent(new p.w.Event('change'));
   p.$('play').click();
   assert.equal(p.spoken.length, 1); assert.match(p.$('connection').textContent, /waking/);
-  assert.match(requests[0].url, /api\/voices$/);
+  assert.match(requests[0].url, /api\/gemini-ready$/);
   const canceled = p.canceled();
   p.$('connect').click();
   assert.equal(p.canceled(), canceled); assert.equal(p.spoken.length, 1);
@@ -56,12 +56,9 @@ test('Automatic Play speaks while connecting; Connect preserves playback and Pho
   p.$('source').value = 'browser'; p.$('source').dispatchEvent(new p.w.Event('change'));
   assert.equal(requests[1].options.signal.aborted, true);
   const status = p.$('connection').textContent;
-  for (const request of requests) request.resolve({ ok: true, json: async () => [
-    { name: 'en-GB-SoniaNeural', locale: 'en-GB', gender: 'Female' }
-  ] });
+  for (const request of requests) request.resolve({ ok: true, json: async () => ({ status: 'ready' }) });
   await new Promise(setImmediate);
   assert.equal(p.$('connection').textContent, status);
-  assert.equal(p.$('edge-voice').options.length, 1);
   p.$('connect').click(); p.$('play').click();
   assert.equal(requests.length, 2); assert.equal(p.spoken.length, 2);
 });
@@ -568,14 +565,49 @@ test('empty replacement clears the editor and a selected trashed import opens Tr
 });
 
 
-test('speech source preferences restore legacy values and Gemini; source switch cancels Gemini readiness', async t => {
-  for (const [source, label] of [['auto', 'Edge TTS'], ['browser', 'Device voice'], ['gemini', 'Gemini TTS']]) {
+test('speech source preferences migrate Edge, default to Device voice and preserve Gemini', async t => {
+  for (const [source, selected] of [['auto', 'browser'], [undefined, 'browser'], ['invalid', 'browser'],
+    ['browser', 'browser'], ['gemini', 'gemini']]) {
+    const stored = { text: 'Read this.', source, pitch: 1.7, edgeVoice: 'en-GB-SoniaNeural' };
     const p = await page(t, { beforeApp(w) {
-      w.localStorage.setItem('reciter-listening-v1', JSON.stringify({ text: 'Read this.', source }));
+      w.localStorage.setItem('reciter-listening-v1', JSON.stringify(stored));
     } });
-    assert.equal(p.$('source').value, source);
-    assert.equal(p.$('source').selectedOptions[0].textContent, label);
+    const edge = p.$('source').querySelector('option[value="auto"]');
+    assert.equal(edge.textContent, 'Edge TTS (temporarily unavailable)');
+    assert.equal(edge.disabled, true);
+    assert.equal(p.$('edge-voice').disabled, true);
+    assert.equal(p.$('source').value, selected);
+    assert.equal(p.$('source').selectedOptions[0].textContent, selected === 'browser' ? 'Device voice' : 'Gemini TTS');
+    assert.equal(p.$('pitch').value, '1.7');
+    const expected = JSON.parse(JSON.stringify(stored));
+    if (source === 'auto') expected.source = 'browser';
+    assert.deepEqual(JSON.parse(p.w.localStorage.getItem('reciter-listening-v1')), expected);
+    if (selected === 'browser') {
+      p.$('connect').click();
+      assert.equal(p.$('connection').textContent, 'Device voice selected. Choose Gemini TTS to connect.');
+    }
   }
+});
+
+test('Device voice starts when speech preferences cannot be read or the Edge migration cannot be written', async t => {
+  const unreadable = await page(t, { beforeApp(w) {
+    Object.defineProperty(w, 'localStorage', { get() { throw new w.DOMException('Storage blocked', 'SecurityError'); } });
+  } });
+  assert.equal(unreadable.$('source').value, 'browser');
+  unreadable.$('play').click();
+  assert.equal(unreadable.spoken.length, 1);
+
+  const unwritable = await page(t, { beforeApp(w) {
+    w.localStorage.setItem('reciter-listening-v1', JSON.stringify({ text: 'Read this.', source: 'auto' }));
+    w.Storage.prototype.setItem = () => { throw new w.DOMException('Storage full', 'QuotaExceededError'); };
+  } });
+  assert.equal(unwritable.$('source').value, 'browser');
+  assert.equal(JSON.parse(unwritable.w.localStorage.getItem('reciter-listening-v1')).source, 'auto');
+  unwritable.$('play').click();
+  assert.equal(unwritable.spoken.at(-1).text, 'Read this.');
+});
+
+test('source switch cancels Gemini readiness', async t => {
   const requests = [];
   const p = await page(t, { beforeApp(w) {
     w.fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }));
