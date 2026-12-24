@@ -568,14 +568,45 @@ test('empty replacement clears the editor and a selected trashed import opens Tr
 });
 
 
-test('speech source preferences restore legacy values and Gemini; source switch cancels Gemini readiness', async t => {
-  for (const [source, label] of [['auto', 'Edge TTS'], ['browser', 'Device voice'], ['gemini', 'Gemini TTS']]) {
+test('Edge TTS is unavailable and saved Edge preferences migrate to Device voice', async t => {
+  const key = 'reciter-listening-v1';
+  const settings = { text: 'Read this.', source: 'auto', rate: 1.2 };
+  const p = await page(t, { beforeApp(w) {
+    w.localStorage.setItem(key, JSON.stringify(settings));
+  } });
+  const edge = p.$('source').querySelector('option[value="auto"]');
+  assert.equal(edge.textContent, 'Edge TTS (temporarily unavailable)');
+  assert.equal(edge.disabled, true);
+  assert.equal(p.$('edge-voice').disabled, true);
+  assert.equal(p.$('source').value, 'browser');
+  assert.deepEqual(JSON.parse(p.w.localStorage.getItem(key)), { ...settings, source: 'browser' });
+  p.$('connect').click();
+  assert.equal(p.$('connection').textContent, 'Device voice selected. Choose Gemini TTS to connect.');
+});
+
+test('speech source restores Device voice and Gemini and defaults to Device voice', async t => {
+  for (const source of ['browser', 'gemini', undefined, 'unknown']) {
     const p = await page(t, { beforeApp(w) {
       w.localStorage.setItem('reciter-listening-v1', JSON.stringify({ text: 'Read this.', source }));
     } });
-    assert.equal(p.$('source').value, source);
-    assert.equal(p.$('source').selectedOptions[0].textContent, label);
+    assert.equal(p.$('source').value, source === 'gemini' ? 'gemini' : 'browser');
+    assert.equal(p.$('source').selectedOptions[0].textContent, source === 'gemini' ? 'Gemini TTS' : 'Device voice');
   }
+});
+
+test('Device voice starts when reading or migrating preferences fails', async t => {
+  for (const method of ['getItem', 'setItem']) {
+    const p = await page(t, { beforeApp(w) {
+      w.localStorage.setItem('reciter-listening-v1', JSON.stringify({ source: 'auto', text: 'Read this.' }));
+      w.Storage.prototype[method] = () => { throw new Error('Storage unavailable'); };
+    } });
+    assert.equal(p.$('source').value, 'browser');
+    p.$('play').click();
+    assert.equal(p.spoken.length, 1);
+  }
+});
+
+test('source switch cancels Gemini readiness', async t => {
   const requests = [];
   const p = await page(t, { beforeApp(w) {
     w.fetch = (url, options) => new Promise(resolve => requests.push({ url, options, resolve }));

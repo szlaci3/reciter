@@ -81,8 +81,8 @@ Choose a short passage you want to learn today. Listen once for the main idea, t
     </section>
     <section aria-labelledby="voice-heading">
       <h2 id="voice-heading">Make it comfortable</h2>
-      <label for="source">Speech source</label><select id="source"><option value="browser">Device voice</option><option value="auto">Edge TTS</option><option value="gemini">Gemini TTS</option></select>
-      <p id="connection" class="hint" role="status">Connect your speech service to use Edge or Gemini, or choose Device voice.</p>
+      <label for="source">Speech source</label><select id="source"><option value="browser">Device voice</option><option value="auto" disabled>Edge TTS (temporarily unavailable)</option><option value="gemini">Gemini TTS</option></select>
+      <p id="connection" class="hint" role="status">Connect your speech service to use Gemini, or choose Device voice.</p>
       <p class="hint">Remote engines use device voice while the service wakes or if synthesis fails. Connect before Play for a clean comparison. If asked, tap Play to allow audio.</p>
       <details><summary>Speech service connection</summary>
         <label for="pc-url">Service address · PC or cloud</label><input id="pc-url" type="url" placeholder="https://your-service.onrender.com" autocomplete="off">
@@ -90,7 +90,7 @@ Choose a short passage you want to learn today. Listen once for the main idea, t
         <p class="hint">For your PC, enter its four lowercase letters. For cloud hosting, paste the full access key, preserving capitals and symbols. The key is kept for this tab’s session. A hosted HTTPS page needs an HTTPS service address.</p>
         <button id="connect">Connect / retry selected engine</button>
       </details>
-      <label for="edge-voice">Edge voice</label><select id="edge-voice"><option value="">Connect service to load voices…</option></select>
+      <label for="edge-voice">Edge voice</label><select id="edge-voice" disabled><option value="">Edge TTS is temporarily unavailable</option></select>
       <label for="voice">Device / fallback voice</label><select id="voice"><option value="">Loading voices…</option></select>
       <p id="voice-note" class="hint"></p>
       <div class="settings">
